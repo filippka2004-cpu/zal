@@ -71,7 +71,11 @@ header.top{position:sticky;top:0;z-index:5;background:var(--bg2)}
 .weeknav .mlabel{flex:1;font-weight:600;font-size:16px;padding-left:4px}
 .pill{height:32px;padding:0 12px;border-radius:999px;background:var(--card);font-size:13px;font-weight:600;color:var(--accent);display:inline-flex;align-items:center}
 .round{width:32px;height:32px;border-radius:50%;background:var(--card);display:grid;place-items:center}
-.week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.week{display:flex;gap:5px;overflow-x:auto;overflow-y:hidden;padding:2px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;touch-action:pan-x pan-y;cursor:grab}
+.week::-webkit-scrollbar{display:none}
+.week .day{flex:0 0 calc((100% - 30px)/7);user-select:none;-webkit-user-select:none}
+.week.dragging{cursor:grabbing}
+.week:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .day{display:flex;flex-direction:column;align-items:center;padding:7px 0 6px;border-radius:12px;background:var(--card);min-width:0}
 .day .wd{font-size:11px;color:var(--hint);text-transform:uppercase;letter-spacing:.02em}
 .day .num{font-size:17px;font-weight:600;margin-top:1px;font-variant-numeric:tabular-nums}
@@ -651,7 +655,7 @@ function findUser(uid) { return ((S.d.admin && S.d.admin.users) || []).filter(fu
 
 /* ---------------- отрисовка ---------------- */
 function render(keepScroll) {
-  var y = window.scrollY, h = '';
+  var y = window.scrollY, h = '', dateScroll = dateStripSnapshot();
   if (S.screen === 'loading') h = '<div class="center"><div class="spinner"></div><div>Загружаем…</div></div>';
   else if (S.screen === 'noplatform') h = vNoPlatform();
   else if (S.screen === 'error') h = vError();
@@ -665,6 +669,7 @@ function render(keepScroll) {
   document.body.classList.toggle('with-fab', S.screen === 'app' && ((S.svc === 'hall' && S.tab === 'schedule' && canBook(S.day)) || (S.svc === 'cln' && clCanCreate() && S.clTab !== 'people' && !S.clEdit)));
   if (!stack.length) setBack(rootBack());
   if (keepScroll) window.scrollTo(0, y);
+  initDateStrip(dateScroll);
   festOnce();
 }
 
@@ -860,27 +865,121 @@ function tabBtn(id, icon, label, badge) {
 }
 
 /* --- расписание --- */
+function dateStripDays(from, to) {
+  var days = [];
+  for (var iso = from; iso <= to; iso = addDays(iso, 1)) days.push(iso);
+  return days;
+}
+function dateStripMonth(iso) { return MN[+iso.slice(5, 7) - 1] + ' ' + iso.slice(0, 4); }
+function dateStripRange() {
+  var st = S.d.settings;
+  if (!S.dateFrom || S.day < S.dateFrom || S.day > S.dateTo) {
+    S.dateFrom = clampDay(addDays(S.day, -30)); S.dateTo = clampDay(addDays(S.day, 60));
+  }
+  S.dateFrom = clampDay(S.dateFrom); S.dateTo = clampDay(S.dateTo);
+  return dateStripDays(S.dateFrom, S.dateTo);
+}
+function dateStripCard(iso) {
+  var st = S.d.settings, list = dayList(iso), c = list.filter(function (b) { return b.status === 'confirmed'; }).length, p = list.length - c;
+  var cls = 'day' + (iso === S.day ? ' sel' : '') + (iso === st.today ? ' today' : '') + (iso < st.today ? ' past' : '');
+  var dots = ''; for (var k = 0; k < Math.min(c, 3); k++) dots += '<i class="dot"></i>';
+  if (p) dots += '<i class="dot p"></i>';
+  return '<button class="' + cls + '" data-a="day" data-v="' + iso + '" aria-label="' + esc(humanFull(iso) + ' ' + iso.slice(0, 4)) + '" aria-pressed="' + (iso === S.day) + '"><span class="wd">' + WD[wday(iso)] + '</span><span class="num">' + +iso.slice(8) + '</span><span class="dots">' + dots + '</span></button>';
+}
+function dateStripSnapshot() {
+  var el = document.querySelector('.date-strip');
+  return el ? { from: el.dataset.from, left: el.scrollLeft, selected: el.dataset.selected } : null;
+}
+function selectScheduleDay(iso) {
+  var next = clampDay(iso); if (next === S.day) return;
+  S.day = next; haptic(); render(true);
+}
+var dateStripResizeObserver = null;
+function initDateStrip(previous) {
+  if (dateStripResizeObserver) { dateStripResizeObserver.disconnect(); dateStripResizeObserver = null; }
+  var el = document.querySelector('.date-strip'); if (!el) return;
+  var sameRange = previous && previous.from === el.dataset.from, frame = 0;
+  var step = function () { var day = el.querySelector('.day'); return day ? day.getBoundingClientRect().width + 5 : 0; };
+  var center = function (smooth) {
+    var selected = el.querySelector('.day.sel'); if (!selected || !el.isConnected) return;
+    var target = Math.max(0, selected.offsetLeft - el.offsetLeft - (el.clientWidth - selected.getBoundingClientRect().width) / 2);
+    el.scrollTo({ left: target, behavior: smooth && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'smooth' : 'auto' });
+  };
+  var label = function () {
+    var size = step(); if (!size) return;
+    var index = Math.max(0, Math.min(el.children.length - 1, Math.floor((el.scrollLeft + el.clientWidth / 2) / size)));
+    var text = document.querySelector('[data-date-label]'); if (text) text.textContent = dateStripMonth(el.children[index].dataset.v);
+  };
+  var extend = function () {
+    if (!el.isConnected) return;
+    var size = step(); if (!size) return;
+    if (el.scrollLeft < el.clientWidth * 2 && S.dateFrom > S.d.settings.minDate) {
+      var from = clampDay(addDays(S.dateFrom, -30)), extra = dateStripDays(from, addDays(S.dateFrom, -1));
+      var left = el.scrollLeft; el.insertAdjacentHTML('afterbegin', extra.map(dateStripCard).join(''));
+      S.dateFrom = from; el.dataset.from = from; el.scrollLeft = left + extra.length * size;
+      if (drag) drag.left += extra.length * size;
+    }
+    if (el.scrollWidth - el.clientWidth - el.scrollLeft < el.clientWidth * 2 && S.dateTo < S.d.settings.maxDate) {
+      var to = clampDay(addDays(S.dateTo, 30));
+      el.insertAdjacentHTML('beforeend', dateStripDays(addDays(S.dateTo, 1), to).map(dateStripCard).join(''));
+      S.dateTo = to;
+    }
+    label();
+  };
+  el.scrollLeft = sameRange ? previous.left : 0;
+  el.addEventListener('scroll', function () { if (!frame) frame = requestAnimationFrame(function () { frame = 0; extend(); }); }, { passive: true });
+  if (!sameRange || previous.selected !== S.day) {
+    if (sameRange) requestAnimationFrame(function () { center(true); });
+    else center(false);
+  }
+  label();
+  if (window.ResizeObserver) {
+    var width = el.clientWidth;
+    dateStripResizeObserver = new ResizeObserver(function () { if (el.clientWidth !== width) { width = el.clientWidth; center(false); label(); } });
+    dateStripResizeObserver.observe(el);
+  }
+  el.addEventListener('wheel', function (ev) {
+    if (ev.ctrlKey || ev.shiftKey || Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
+    var delta = ev.deltaY * (ev.deltaMode === 1 ? 18 : ev.deltaMode === 2 ? el.clientWidth : 1);
+    var left = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + delta));
+    if (left !== el.scrollLeft) { ev.preventDefault(); el.scrollLeft = left; }
+  }, { passive: false });
+  var drag = null, blockClick = false;
+  el.addEventListener('pointerdown', function (ev) {
+    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+    blockClick = false; drag = { x: ev.clientX, left: el.scrollLeft, id: ev.pointerId };
+  });
+  el.addEventListener('pointermove', function (ev) {
+    if (!drag || ev.pointerId !== drag.id) return;
+    var dx = ev.clientX - drag.x;
+    if (Math.abs(dx) > 5) { blockClick = true; el.classList.add('dragging'); if (!el.hasPointerCapture(ev.pointerId)) el.setPointerCapture(ev.pointerId); }
+    if (blockClick) { ev.preventDefault(); el.scrollLeft = drag.left - dx; }
+  });
+  var finish = function () { drag = null; el.classList.remove('dragging'); };
+  el.addEventListener('pointerup', finish); el.addEventListener('pointercancel', finish);
+  el.addEventListener('lostpointercapture', finish);
+  el.addEventListener('pointerleave', function () { if (!blockClick) drag = null; });
+  el.addEventListener('click', function (ev) { if (blockClick && ev.detail) { ev.preventDefault(); ev.stopPropagation(); blockClick = false; } }, true);
+  el.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    ev.preventDefault(); selectScheduleDay(addDays(S.day, ev.key === 'ArrowRight' ? 1 : -1));
+    var selected = document.querySelector('.date-strip .day.sel'); if (selected) selected.focus({ preventScroll: true });
+  });
+}
+
+
 function vSchedule() {
-  var st = S.d.settings, day = S.day, wk = monday(day), h = festBanner();
+  var st = S.d.settings, day = S.day, h = festBanner();
   if (S.d.me.onlyNeeded) h += '<div class="card" style="margin:2px 0 10px;padding:12px 14px"><b>🎛 Ваши мероприятия</b><div class="hint small" style="margin-top:4px">Здесь только подтверждённые мероприятия, где нужен ' +
     esc(S.d.me.onlyNeeded.join(', ').toLowerCase()) + '. О новых придёт сообщение в бот.</div></div>';
   calMonth = day.slice(0, 7);
   h += '<div class="sched"><aside class="side"><div id="cal-side">' + calHtml() + '</div></aside><section>';
-  var days = []; for (var i = 0; i < 7; i++) days.push(addDays(wk, i));
-  var m1 = +days[0].slice(5, 7) - 1, m2 = +days[6].slice(5, 7) - 1;
-  var label = m1 === m2 ? MN[m1] + ' ' + days[0].slice(0, 4) : MN[m1] + ' – ' + MN[m2].toLowerCase() + ' ' + days[6].slice(0, 4);
-  h += '<div class="weeknav"><button class="mbtn" data-a="cal" aria-label="Выбрать дату в календаре">' + I.cal.replace('class="i"', 'class="i s"') + '<span>' + label + '</span>' + I.down + '</button>' +
+  var days = dateStripRange(), label = dateStripMonth(day);
+  h += '<div class="weeknav"><button class="mbtn" data-a="cal" aria-label="Выбрать дату в календаре">' + I.cal.replace('class="i"', 'class="i s"') + '<span data-date-label>' + label + '</span>' + I.down + '</button>' +
     (day !== st.today ? '<button class="pill" data-a="today">Сегодня</button>' : '') +
-    '<button class="round" data-a="week" data-v="-7" aria-label="Назад">' + I.left + '</button>' +
-    '<button class="round" data-a="week" data-v="7" aria-label="Вперёд">' + I.right + '</button></div>';
-  h += '<div class="week">' + days.map(function (iso) {
-    var list = dayList(iso), c = list.filter(function (b) { return b.status === 'confirmed'; }).length, p = list.length - c;
-    var cls = 'day' + (iso === day ? ' sel' : '') + (iso === st.today ? ' today' : '') + (iso < st.today ? ' past' : '') +
-      (iso < st.minDate || iso > st.maxDate ? ' off' : '');
-    var dots = ''; for (var k = 0; k < Math.min(c, 3); k++) dots += '<i class="dot"></i>';
-    if (p) dots += '<i class="dot p"></i>';
-    return '<button class="' + cls + '" data-a="day" data-v="' + iso + '"><span class="wd">' + WD[wday(iso)] + '</span><span class="num">' + +iso.slice(8) + '</span><span class="dots">' + dots + '</span></button>';
-  }).join('') + '</div>';
+    '<button class="round" data-a="week" data-v="-1" aria-label="Предыдущий день"' + (day <= st.minDate ? ' disabled' : '') + '>' + I.left + '</button>' +
+    '<button class="round" data-a="week" data-v="1" aria-label="Следующий день"' + (day >= st.maxDate ? ' disabled' : '') + '>' + I.right + '</button></div>';
+  h += '<div class="week date-strip" role="group" tabindex="0" aria-label="Даты расписания. Листайте влево и вправо" data-from="' + S.dateFrom + '" data-selected="' + day + '">' + days.map(dateStripCard).join('') + '</div>';
 
   var list = dayList(day);
   h += '<div class="dayhead"><h2>' + humanFull(day) + '</h2><span class="hint small">' + (list.length ? plural(list.length, 'бронь', 'брони', 'броней') : '') + '</span></div>';
@@ -2356,8 +2455,8 @@ var A = {
   tab: function (el) { S.tab = el.dataset.v; haptic(); render(); window.scrollTo(0, 0); },
   mytab: function (el) { S.myTab = el.dataset.v; haptic(); render(true); },
   admtab: function (el) { S.admTab = el.dataset.v; haptic(); render(true); },
-  day: function (el) { S.day = el.dataset.v; haptic(); render(true); },
-  week: function (el) { S.day = clampDay(addDays(S.day, +el.dataset.v)); haptic(); render(true); },
+  day: function (el) { selectScheduleDay(el.dataset.v); },
+  week: function (el) { selectScheduleDay(addDays(S.day, +el.dataset.v)); },
   today: function () { S.day = clampDay(S.d.settings.today); render(true); },
   profile: openProfile,
   cal: openCalendar,
@@ -2566,7 +2665,7 @@ document.addEventListener('focusout', function (ev) {
   document.addEventListener('touchstart', function (ev) {
     on = false;
     if (S.screen !== 'app' || S.svc !== 'hall' || S.tab !== 'schedule' || ev.touches.length !== 1) return;
-    if (document.querySelector('.sheet, .dialog-wrap') || ev.target.closest('input,textarea,select,.side,nav.tabs')) return;
+    if (document.querySelector('.sheet, .dialog-wrap') || ev.target.closest('input,textarea,select,.side,nav.tabs,.date-strip')) return;
     sx = ev.touches[0].clientX; sy = ev.touches[0].clientY; t0 = Date.now(); on = true;
   }, { passive: true });
   document.addEventListener('touchend', function (ev) {
