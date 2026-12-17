@@ -853,7 +853,7 @@ function vApp() {
     '<button class="icon-btn" data-a="reload" aria-label="Обновить">' + I.refresh + '</button>' +
     '<button class="avatar" data-a="profile" aria-label="Профиль">' + esc(initials(me.fio)) + '</button></div></header>';
   h += '<main class="wrap">' + (S.tab === 'schedule' ? vSchedule() : S.tab === 'clean' ? vCleaning() : S.tab === 'mine' ? vMine() : vAdmin()) + '</main>';
-  if (S.tab === 'schedule' && canBook(S.day)) h += '<div class="fab">' + (me.canOverlap ? '<div class="fab2"><button class="btn" data-a="new">' + I.plus + 'Забронировать</button><button class="btn sec" data-a="slotnew">🧹 Клининг</button></div>' : '<button class="btn" data-a="new">' + I.plus + 'Забронировать</button>') + '</div>';
+  if (S.tab === 'schedule' && canBook(S.day)) h += '<div class="fab">' + (me.canOwnerTools ? '<div class="fab2"><button class="btn" data-a="new">' + I.plus + 'Забронировать</button><button class="btn sec" data-a="slotnew">🧹 Клининг</button></div>' : '<button class="btn" data-a="new">' + I.plus + 'Забронировать</button>') + '</div>';
   h += '<nav class="tabs"><div class="in">' +
     tabBtn('schedule', I.cal, 'Расписание') + (me.isCleaner ? tabBtn('clean', I.list, 'Уборка', bookings().filter(function (b) { return (b.cleaning && b.cleaning.req && !b.cleaning.set && b.cleaning.req.date >= S.d.settings.today) || (b.slot && b.slot.state === 'wait' && b.status !== 'cancelled' && b.date >= S.d.settings.today); }).length) : tabBtn('mine', I.list, 'Мои заявки')) +
     (me.isAdmin ? tabBtn('admin', I.shield, 'Админ', pb) : '') + '</div></nav>';
@@ -1085,7 +1085,7 @@ function vCleaning() {
     return '<div class="card" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b>' + esc(humanFull(b.date)) + ', ' + esc(b.start + '–' + b.end) + '</b>' + slotChip(b) + '</div>' +
       (b.comment ? '<div class="hint small" style="margin:6px 0 0">💬 ' + esc(b.comment) + '</div>' : '') +
       '<div class="actions" style="margin-top:10px">' + (b.slot.state === 'wait' ? '<button class="btn sm" data-a="slotok" data-v="' + b.row + '">' + I.check + 'Подтвердить</button>' : '') +
-      (live ? '<button class="btn sm" data-a="finish" data-v="' + b.row + '">✅ Закончили раньше</button>' : b.slot.fixed && !S.d.me.canOverlap ? '' : '<button class="btn sm sec" data-a="slotset" data-v="' + b.row + '">' + (b.slot.state === 'wait' ? 'Другое время' : 'Изменить время') + '</button>') + cancelHallCleaningButton(b, true) + '</div></div>';
+      (live ? '<button class="btn sm" data-a="finish" data-v="' + b.row + '">✅ Закончили раньше</button>' : b.slot.fixed && !S.d.me.canOwnerTools ? '' : '<button class="btn sm sec" data-a="slotset" data-v="' + b.row + '">' + (b.slot.state === 'wait' ? 'Другое время' : 'Изменить время') + '</button>') + cancelHallCleaningButton(b, true) + '</div></div>';
   };
   var card = function (b) {
     var c = b.cleaning;
@@ -1127,7 +1127,7 @@ function slotChip(b) {
 /* слот уборки: админ вызывает (b == null) или клининг переносит время (b) */
 function openSlotForm(b) {
   var st = S.d.settings, me = S.d.me;
-  if ((!b || b.slot.fixed) && !me.canOverlap) { toast('Эта кнопка доступна только Шеломанову Ф.С.', 'error'); return; }
+  if ((!b || b.slot.fixed) && !me.canOwnerTools) { toast('Эта кнопка доступна только Шеломанову Ф.С.', 'error'); return; }
   var date = b ? b.date : (S.day >= st.today ? S.day : st.today);
   var s0 = b ? b.start : '', e0 = b ? b.end : '';
   if (!b) {
@@ -1161,7 +1161,7 @@ function openSlotForm(b) {
         bad = hasConflict && !me.canOverlap;
         var lab = function (x) { return x.start + '–' + x.end + (x.anon || !me.isAdmin ? '' : ' «' + x.title + '»'); };
         stx.className = 'cl-st ' + (bad ? 'bad' : pend.length ? '' : 'ok');
-        stx.textContent = hasConflict ? 'Зал занят: ' + conf.map(lab).join(', ') + '. Пересечение нужно согласовать с Шеломановым Ф.С.' : pend.length ? 'Пересекается с заявкой ' + pend.map(lab).join(', ') + ' — она ещё не подтверждена' : 'Зал в это время свободен';
+        stx.textContent = hasConflict ? 'Зал занят: ' + conf.map(lab).join(', ') + '. Пересечение нужно согласовать с администратором' : pend.length ? 'Пересекается с заявкой ' + pend.map(lab).join(', ') + ' — она ещё не подтверждена' : 'Зал в это время свободен';
       }
       q('s-go').disabled = bad;
     };
@@ -1184,7 +1184,7 @@ function openSlot(b) {
     (b.comment ? '<dt>Комментарий</dt><dd>' + esc(b.comment) + '</dd>' : '') + (b.requester && me.isAdmin ? '<dt>Вызвал(а)</dt><dd>' + esc(personName(b.requester)) + '</dd>' : '') + '</dl>';
   var btns = [];
   if (b.status !== 'cancelled' && sl.state !== 'done') {
-    if ((me.isCleaner || me.isAdmin) && future && (!sl.fixed || me.canOverlap)) {
+    if ((me.isCleaner || me.isAdmin) && future && (!sl.fixed || me.canOwnerTools)) {
       if (sl.state === 'wait') btns.push('<button class="btn" data-a="slotok" data-v="' + b.row + '">' + I.check + 'Подтвердить</button>');
       if (!live) btns.push('<button class="btn sec" data-a="slotset" data-v="' + b.row + '">' + (sl.state === 'wait' ? 'Предложить другое время' : 'Изменить время') + '</button>');
     }
@@ -1457,7 +1457,7 @@ function actWithOverlap(action, data, conflict) {
     data.requestOverlap = true;
     return act(action, data);
   }
-  if (!S.d.me.canOverlap) { toast('Пересечение нужно согласовать с Шеломановым Ф.С.', 'error'); return Promise.resolve(null); }
+  if (!S.d.me.canOverlap) { toast('Пересечение нужно согласовать с администратором', 'error'); return Promise.resolve(null); }
   return ask({ title: 'Согласовать пересечение?', text: 'В это время зал уже занят. Подтвердите, что вы согласовали одновременный доступ со всеми службами. Обе записи останутся в расписании.', ok: 'Согласовано — сохранить обе' })
     .then(function (r) { if (r) return act(action, Object.assign({}, data, { force: true })); return null; });
 }
@@ -1562,7 +1562,7 @@ function openForm(pre) {
       if (e <= s) return { cls: 'bad', text: 'конец раньше начала', bad: true };
       if (!(ed && me.isAdmin) && d === st.today && s < toMin(st.now)) return { cls: 'bad', text: 'время уже прошло', bad: true };
       var c = overlaps(d, s, e, 'confirmed', exRow);
-      if (c.length) return { cls: 'warn', text: 'занято ' + c[0].start + '–' + c[0].end + ' «' + c[0].title + '» — согласуйте время с Шеломановым Ф.С.', bad: !!me.isAdmin && !me.canOverlap, clash: c };
+      if (c.length) return { cls: 'warn', text: 'занято ' + c[0].start + '–' + c[0].end + ' «' + c[0].title + '» — согласуйте время с администратором', bad: !!me.isAdmin && !me.canOverlap, clash: c };
       var p = overlaps(d, s, e, 'pending', exRow);
       if (p.length) return { cls: 'warn', text: 'есть заявка ' + p[0].start + '–' + p[0].end, bad: false, pend: p };
       return { cls: 'ok', text: 'свободно', bad: false };
@@ -1609,7 +1609,7 @@ function openForm(pre) {
       else if (d < minDate || d > st.maxDate) { msg = 'Дата вне учебного года или уже прошла'; cls = 'bad'; blocked = true; }
       else {
         var r = slotStatus(d, s, e);
-        if (r.clash) { cls = 'warn'; blocked = r.bad; msg = 'Занято: ' + r.clash.map(function (x) { return x.start + '–' + x.end + ' «' + esc(x.title) + '»'; }).join('; ') + '. ' + (me.canOverlap ? 'Сохранить пересечение можно только после вашего согласования со службами.' : 'Согласуйте время с Шеломановым Ф.С. Заявка не разрешает вход до его подтверждения.'); }
+        if (r.clash) { cls = 'warn'; blocked = r.bad; msg = 'Занято: ' + r.clash.map(function (x) { return x.start + '–' + x.end + ' «' + esc(x.title) + '»'; }).join('; ') + '. ' + (me.canOverlap ? 'Сохранить пересечение можно только после вашего согласования со службами.' : 'Согласуйте время с администратором. Заявка не разрешает вход до подтверждения.'); }
         else if (r.bad) { cls = 'bad'; blocked = true; msg = cap(r.text); }
         else if (r.pend) { cls = 'warn'; msg = 'На это время уже есть заявка (ждёт подтверждения): ' + r.pend.map(function (x) { return x.start + '–' + x.end + ' «' + esc(x.title) + '»'; }).join('; '); }
         else { cls = 'ok'; msg = 'Время свободно · ' + humanFull(d) + ', ' + fmt(s) + '–' + fmt(e); }
@@ -1752,7 +1752,7 @@ function openForm(pre) {
 
 /* --- карточка брони --- */
 function openEventNote(row) {
-  var b = findBooking(row); if (!b || !S.d.me.canOverlap || b.slot || b.status === 'cancelled') return;
+  var b = findBooking(row); if (!b || !S.d.me.canOwnerTools || b.slot || b.status === 'cancelled') return;
   var n = b.eventNote || {}, before = !!n.before, after = !!n.after || !n.before;
   var h = '<h3>Комментарий ответственному</h3><p class="lead">' + esc(b.title) + '<br>' + esc(humanFull(b.date) + ', ' + b.start + '–' + b.end) + '</p>' +
     '<div class="field"><label for="en-who">Кому отправить</label><select class="input" id="en-who"><option value="">Ответственному за мероприятие' + (n.responsible ? ' — ' + esc(n.responsible) : ' (выберите человека, если не определён)') + '</option>' +
@@ -1811,7 +1811,7 @@ function openBooking(row) {
     (b.cleaning ? '<dt>Уборка</dt><dd>' + (b.cleaning.set ? '<b>' + esc(clText(b.cleaning.set)) + '</b> — назначено' + (b.cleaning.req ? '<br><span class="hint small">просили ' + esc(clText(b.cleaning.req)) + '</span>' : '') : esc(clText(b.cleaning.req)) + ' — ждёт ответа клининга') + '</dd>' : '') + (b.participants && b.participants.length ? '<dt>Участники</dt><dd>' + esc(b.participants.map(function (p) { return p.name; }).join(', ')) + '</dd>' : '') + (b.requester ? '<dt>Заявитель</dt><dd>' + esc(personName(b.requester)) + '</dd>' : '') + (b.comment ? '<dt>Комментарий</dt><dd>' + esc(b.comment) + '</dd>' : '') +
     (ser.length > 1 ? '<dt>Даты серии</dt><dd>' + esc(ser.slice(0, 8).map(function (x) { return shortDate(x.date) + ' ' + x.start; }).join(', ')) + (ser.length > 8 ? ' и ещё ' + (ser.length - 8) : '') + '</dd>' : '') + '</dl>';
   var btns = [];
-  if (me.canOverlap && b.status !== 'cancelled' && future) btns.push('<button class="btn sec" data-a="eventnote" data-v="' + b.row + '">💬 Комментарий ответственному</button>');
+  if (me.canOwnerTools && b.status !== 'cancelled' && future) btns.push('<button class="btn sec" data-a="eventnote" data-v="' + b.row + '">💬 Комментарий ответственному</button>');
   if (me.isAdmin && b.status === 'pending' && future) {
     btns.push('<button class="btn" data-a="confirm" data-v="' + b.row + '">' + I.check + 'Подтвердить</button>');
     if (serPending.length > 1) btns.push('<button class="btn sec" data-a="confirmseries" data-v="' + esc(b.series) + '">Подтвердить всю серию (' + serPending.length + ')</button>');
@@ -2504,7 +2504,7 @@ var A = {
     var b = findBooking(el.dataset.v), c = b && b.cleaning && b.cleaning.set;
     if (!c) return;
     if (S.d.me.isAdmin || S.d.me.isCleaner) { openCleanForm(b.row); return; }
-    openSheet('<h3>🧹 Уборка зала</h3><p class="lead">' + esc(humanFull(c.date) + ', ' + c.start + '–' + c.end) + '</p><p>Время подтверждено и закрыто для бронирования. Пересечение нужно согласовать с Шеломановым Ф.С.</p>');
+    openSheet('<h3>🧹 Уборка зала</h3><p class="lead">' + esc(humanFull(c.date) + ', ' + c.start + '–' + c.end) + '</p><p>Время подтверждено и закрыто для бронирования. Пересечение нужно согласовать с администратором</p>');
   },
   edit: function (el) {
     var b = findBooking(el.dataset.v); if (!b) return;
