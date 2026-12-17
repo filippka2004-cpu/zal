@@ -1312,12 +1312,70 @@ function vMine() {
 }
 
 /* --- админ --- */
+function openBulkCancel() {
+  if (!S.d.me.isAdmin) return;
+  var today = S.d.settings.today, now = mskNow();
+  var list = bookings().filter(function (b) {
+    return b.bulkKey && !b.slot && b.status !== 'cancelled' &&
+      (b.date > today || (b.date === today && toMin(b.end) > now));
+  }).sort(byStart);
+  if (!list.length) return toast('Нет предстоящих мероприятий');
+  function label(b) { return esc(humanFull(b.date) + ' · ' + b.start + '–' + b.end); }
+  openSheet('<h2>Отмена мероприятий</h2><p class="hint small">Отметьте брони за любые даты. Связанные уборки тоже отменятся.</p>' +
+    '<input class="input" type="search" placeholder="Название, дата или ответственный" aria-label="Поиск мероприятий">' +
+    '<div class="mt" style="overflow:auto;max-height:42vh" data-list></div>' +
+    '<label class="check"><input type="checkbox" data-picked><span>Только выбранные</span></label>' +
+    '<div class="sheet-actions"><button class="btn danger" data-next disabled>Указать причину</button>' +
+    '<button class="btn ghost" data-exit>Закрыть</button></div>', function (sh) {
+    var box = $('[data-list]', sh), search = $('input[type=search]', sh), picked = $('[data-picked]', sh);
+    var next = $('[data-next]', sh), chosen = new Set();
+    function draw() {
+      var term = search.value.trim().toLowerCase();
+      box.innerHTML = list.map(function (b, i) {
+        var selected = chosen.has(i);
+        var name = b.requester || b.resp || '';
+        if (picked.checked ? !selected : [b.title, name, humanFull(b.date), b.date, b.date.split('-').reverse().join('.'), b.start].join(' ').toLowerCase().indexOf(term) < 0) return '';
+        return '<label class="check"><input type="checkbox" value="' + i + '"' + (selected ? ' checked' : '') + '><span><b>' + label(b) +
+          '</b><br>' + esc(b.title) + (b.status === 'pending' ? ' · заявка' : '') + (b.cleaning ? ' · 🧹' : '') +
+          (name ? '<br><span class="hint small">' + esc(name) + '</span>' : '') + '</span></label>';
+      }).join('') || '<p class="hint">Нет мероприятий</p>';
+      box.scrollTop = 0;
+    }
+    search.oninput = draw;
+    picked.onchange = function () { search.disabled = picked.checked; draw(); };
+    box.onchange = function (e) {
+      var i = Number(e.target.value);
+      if (e.target.checked) chosen.add(i); else chosen.delete(i);
+      if (picked.checked) draw();
+      next.disabled = !chosen.size;
+      next.textContent = 'Указать причину (' + chosen.size + ')';
+    };
+    $('[data-exit]', sh).onclick = closeSheet;
+    next.onclick = function () {
+      var rows = list.filter(function (b, i) { return chosen.has(i); });
+      if (!rows.length) return;
+      ask({ title: 'Отменить мероприятия (' + rows.length + ')?',
+        text: '<span style="display:block;max-height:24vh;overflow:auto">' + rows.map(function (b) {
+          return label(b) + ' · ' + esc(b.title) + (b.cleaning ? ' и уборку' : '');
+        }).join('<br>') + '</span>', reason: 'Общая причина для получателей (3–200 знаков)', reasonRequired: true,
+        reasonLimit: 200, ok: 'Отменить выбранные', back: 'Назад', danger: true }).then(function (r) {
+        if (!r) return;
+        next.disabled = true;
+        act('cancelSelected', { items: rows.map(function (b) { return { row: b.row, key: b.bulkKey }; }), reason: r.reason },
+          function (e) { if (e.code === 'STALE') closeAll(); }).then(function (d) { if (d) closeAll(); else next.disabled = false; });
+      });
+    };
+    draw();
+  });
+}
+
 function vAdmin() {
   var pb = pendingBookings(), pu = pendingUsers();
   var h = '<div class="seg">' +
     segBtn('bookings', 'Брони', pb.length) + segBtn('access', 'Заявки', pu.length) + segBtn('people', 'Люди', 0) + segBtn('integ', 'Связи', 0) + '</div>';
   if (S.admTab === 'integ') return h + vInteg();
   if (S.admTab === 'bookings') {
+    h += '<button class="btn ghost" style="margin-bottom:12px" data-a="bulkcancel">Выбрать мероприятия для отмены</button>';
     if (!pb.length) return h + '<div class="card empty"><b>Новых заявок на бронь нет</b>Когда кто-то отправит заявку, бот пришлёт уведомление.</div>';
     serBtn.seen = {};
     return h + '<div class="list">' + grouped(pb, function (b) {
@@ -1426,7 +1484,7 @@ function ask(o) {
       (o.reason ? '<div class="field"><textarea class="input" id="ask-r" rows="2" placeholder="' + esc(o.reason) + '">' + esc(o.reasonValue || '') + '</textarea></div>' : '') +
       (o.check ? '<label class="check"><input type="checkbox" id="ask-c"' + (o.check.on ? ' checked' : '') + '><span>' + o.check.label + '</span></label>' : '') +
       '<div class="sheet-actions"><button class="btn' + (o.danger ? ' danger' : '') + '" id="ask-ok">' + esc(o.ok || 'Да') + '</button>' +
-      '<button class="btn ghost" id="ask-no">Отмена</button></div></div>';
+      '<button class="btn ghost" id="ask-no">' + esc(o.back || 'Отмена') + '</button></div></div>';
     root.appendChild(bd); root.appendChild(wrap);
     var dlg = wrap.firstChild;
     requestAnimationFrame(function () { bd.classList.add('show'); dlg.classList.add('show'); });
@@ -1443,6 +1501,7 @@ function ask(o) {
       if (o.reasonRequired && $('#ask-r', dlg).value.trim().length < 3) return;
       fin({ reason: o.reason ? $('#ask-r', dlg).value.trim() : '', checked: o.check ? $('#ask-c', dlg).checked : false });
     };
+    if (o.reasonLimit) $('#ask-r', dlg).maxLength = o.reasonLimit;
     if (o.reasonRequired) {
       var validateReason = function () { $('#ask-ok', dlg).disabled = $('#ask-r', dlg).value.trim().length < 3; };
       $('#ask-r', dlg).addEventListener('input', validateReason); validateReason();
@@ -2482,6 +2541,7 @@ var A = {
     ask({ title: 'Подтвердить всю серию?', text: esc('«' + items[0].title + '» — ' + items.length + ' дат: ' + items.slice(0, 10).map(function (x) { return shortDate(x.date) + ' ' + x.start; }).join(', ') + (items.length > 10 ? '…' : '')) + '. Даты, которые пересекаются с подтверждёнными бронями, останутся неподтверждёнными.', ok: 'Подтвердить (' + items.length + ')' })
       .then(function (r) { if (r) act('confirmSeries', { series: sid }).then(function (d) { if (d) closeAll(); }); });
   },
+  bulkcancel: openBulkCancel,
   cancelseries: function (el) {
     var sid = el.dataset.v, me = S.d.me, t = S.d.settings.today;
     var items = bookings().filter(function (x) { return x.series === sid && x.status !== 'cancelled' && x.date >= t && (me.isAdmin || x.mine); });
